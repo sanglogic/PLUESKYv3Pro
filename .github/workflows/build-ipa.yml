@@ -12,6 +12,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Inspect Frameworks/config.dylib
+        run: |
+          file Frameworks/config.dylib || true
+          otool -L Frameworks/config.dylib || true
+          otool -D Frameworks/config.dylib || true
+
       - name: Compile Swift UIKit App & Embed Frameworks/config.dylib
         run: |
           set -e

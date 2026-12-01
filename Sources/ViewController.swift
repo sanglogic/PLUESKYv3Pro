@@ -5,6 +5,7 @@ final class DylibManager {
     static let shared = DylibManager()
     private var handle: UnsafeMutableRawPointer?
     private(set) var isLoaded = false
+    private(set) var lastError: String = ""
 
     @discardableResult
     func loadFrameworkDylib() -> Bool {
@@ -14,7 +15,8 @@ final class DylibManager {
             .appendingPathComponent("Frameworks/config.dylib")
 
         guard FileManager.default.fileExists(atPath: dylibPath) else {
-            NSLog("[PLUESKYv3Pro] Missing Frameworks/config.dylib at %@", dylibPath)
+            lastError = "Missing Frameworks/config.dylib"
+            NSLog("[PLUESKYV3Pro] %@", lastError)
             return false
         }
 
@@ -23,11 +25,13 @@ final class DylibManager {
         if let ptr = ptr {
             self.handle = ptr
             self.isLoaded = true
-            NSLog("[PLUESKYv3Pro] Loaded config.dylib successfully")
+            self.lastError = ""
+            NSLog("[PLUESKYV3Pro] Loaded config.dylib successfully")
             return true
         } else {
             let errMsg = dlerror().map { String(cString: $0) } ?? "unknown dlopen error"
-            NSLog("[PLUESKYv3Pro] dlopen error: %@", errMsg)
+            self.lastError = errMsg
+            NSLog("[PLUESKYV3Pro] dlopen error: %@", errMsg)
             return false
         }
     }
@@ -154,22 +158,49 @@ final class NeonFeatureRow: UIView {
     }
 }
 
-class ViewController: UIViewController {
+class ViewController: UIViewController, UITextFieldDelegate {
+    private let validPassword: String? = nil
+    private let presetPassword: String = "pluesky3"
+
     private let panelView = UIView()
     private let borderLayer = CAGradientLayer()
+
+    private let authBox = UIView()
+    private let passwordField = UITextField()
+    private let eyeButton = UIButton(type: .system)
+    private let unlockButton = UIButton(type: .system)
+    private let authHintLabel = UILabel()
+
+    private let featuresStack = UIStackView()
     private let statusLabel = UILabel()
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.02, green: 0.03, blue: 0.06, alpha: 1.0)
         setupPanel()
+        setFeaturesLocked(true)
         _ = DylibManager.shared.loadFrameworkDylib()
         updateInitialStatus()
+
+        let tapDismiss = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard))
+        tapDismiss.cancelsTouchesInView = false
+        view.addGestureRecognizer(tapDismiss)
+    }
+
+    @objc private func dismissKeyboard() {
+        view.endEditing(true)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        borderLayer.frame = panelView.bounds.insetBy(dx: -1.5, dy: -1.5)
+        let rect = panelView.bounds.insetBy(dx: -1.5, dy: -1.5)
+        borderLayer.frame = rect
+        if let mask = borderLayer.mask as? CAShapeLayer {
+            mask.path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: rect.size), cornerRadius: 23.5).cgPath
+        }
+        if borderLayer.superlayer == nil {
+            panelView.layer.addSublayer(borderLayer)
+        }
     }
 
     private func setupPanel() {
@@ -245,7 +276,74 @@ class ViewController: UIViewController {
         headerStack.addArrangedSubview(logoView)
         headerStack.addArrangedSubview(titleStack)
 
-        let featuresStack = UIStackView()
+        authBox.translatesAutoresizingMaskIntoConstraints = false
+        authBox.backgroundColor = UIColor(red: 0.07, green: 0.09, blue: 0.16, alpha: 0.95)
+        authBox.layer.cornerRadius = 16
+        authBox.layer.borderWidth = 1.2
+        authBox.layer.borderColor = UIColor(red: 0.72, green: 0.30, blue: 1.0, alpha: 0.55).cgColor
+        panelView.addSubview(authBox)
+
+        passwordField.translatesAutoresizingMaskIntoConstraints = false
+        passwordField.isUserInteractionEnabled = true
+        passwordField.isEnabled = true
+        passwordField.text = presetPassword
+        passwordField.attributedPlaceholder = NSAttributedString(
+            string: "Nhập password...",
+            attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.35)]
+        )
+        passwordField.textColor = UIColor(red: 0.0, green: 0.96, blue: 1.0, alpha: 1.0)
+        passwordField.tintColor = UIColor(red: 0.0, green: 0.96, blue: 1.0, alpha: 1.0)
+        passwordField.font = UIFont.monospacedSystemFont(ofSize: 14, weight: .bold)
+        passwordField.isSecureTextEntry = true
+        passwordField.autocapitalizationType = .none
+        passwordField.autocorrectionType = .no
+        passwordField.returnKeyType = .done
+        passwordField.delegate = self
+        authBox.addSubview(passwordField)
+
+        eyeButton.translatesAutoresizingMaskIntoConstraints = false
+        eyeButton.setTitle("HIỆN", for: .normal)
+        eyeButton.setTitleColor(UIColor(red: 0.85, green: 0.55, blue: 1.0, alpha: 1.0), for: .normal)
+        eyeButton.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .bold)
+        eyeButton.addTarget(self, action: #selector(togglePasswordVisibility), for: .touchUpInside)
+        authBox.addSubview(eyeButton)
+
+        unlockButton.translatesAutoresizingMaskIntoConstraints = false
+        unlockButton.setTitle("MỞ KHÓA", for: .normal)
+        unlockButton.setTitleColor(UIColor(red: 0.02, green: 0.03, blue: 0.06, alpha: 1.0), for: .normal)
+        unlockButton.backgroundColor = UIColor(red: 0.0, green: 0.96, blue: 1.0, alpha: 1.0)
+        unlockButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .black)
+        unlockButton.layer.cornerRadius = 10
+        unlockButton.addTarget(self, action: #selector(verifyPassword), for: .touchUpInside)
+        authBox.addSubview(unlockButton)
+
+        authHintLabel.translatesAutoresizingMaskIntoConstraints = false
+        authHintLabel.text = "Đã điền sẵn mật khẩu • Nhấn MỞ KHÓA hoặc sửa trực tiếp"
+        authHintLabel.textColor = UIColor.white.withAlphaComponent(0.55)
+        authHintLabel.font = UIFont.systemFont(ofSize: 10.5, weight: .medium)
+        authBox.addSubview(authHintLabel)
+
+        NSLayoutConstraint.activate([
+            passwordField.topAnchor.constraint(equalTo: authBox.topAnchor, constant: 12),
+            passwordField.leadingAnchor.constraint(equalTo: authBox.leadingAnchor, constant: 14),
+            passwordField.heightAnchor.constraint(equalToConstant: 36),
+
+            eyeButton.centerYAnchor.constraint(equalTo: passwordField.centerYAnchor),
+            eyeButton.leadingAnchor.constraint(equalTo: passwordField.trailingAnchor, constant: 6),
+            eyeButton.widthAnchor.constraint(equalToConstant: 44),
+
+            unlockButton.centerYAnchor.constraint(equalTo: passwordField.centerYAnchor),
+            unlockButton.leadingAnchor.constraint(equalTo: eyeButton.trailingAnchor, constant: 6),
+            unlockButton.trailingAnchor.constraint(equalTo: authBox.trailingAnchor, constant: -12),
+            unlockButton.widthAnchor.constraint(equalToConstant: 78),
+            unlockButton.heightAnchor.constraint(equalToConstant: 34),
+
+            authHintLabel.topAnchor.constraint(equalTo: passwordField.bottomAnchor, constant: 4),
+            authHintLabel.leadingAnchor.constraint(equalTo: authBox.leadingAnchor, constant: 14),
+            authHintLabel.trailingAnchor.constraint(equalTo: authBox.trailingAnchor, constant: -14),
+            authHintLabel.bottomAnchor.constraint(equalTo: authBox.bottomAnchor, constant: -10)
+        ])
+
         featuresStack.axis = .vertical
         featuresStack.spacing = 12
         featuresStack.translatesAutoresizingMaskIntoConstraints = false
@@ -275,6 +373,7 @@ class ViewController: UIViewController {
         statusLabel.font = UIFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
         statusLabel.textColor = UIColor.white.withAlphaComponent(0.75)
         statusLabel.textAlignment = .center
+        statusLabel.numberOfLines = 2
         panelView.addSubview(statusLabel)
 
         NSLayoutConstraint.activate([
@@ -282,7 +381,11 @@ class ViewController: UIViewController {
             headerStack.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: 18),
             headerStack.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: -18),
 
-            featuresStack.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 18),
+            authBox.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 14),
+            authBox.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: 18),
+            authBox.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: -18),
+
+            featuresStack.topAnchor.constraint(equalTo: authBox.bottomAnchor, constant: 14),
             featuresStack.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: 18),
             featuresStack.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: -18),
 
@@ -293,22 +396,52 @@ class ViewController: UIViewController {
         ])
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let rect = panelView.bounds.insetBy(dx: -1.5, dy: -1.5)
-        borderLayer.frame = rect
-        if let mask = borderLayer.mask as? CAShapeLayer {
-            mask.path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: rect.size), cornerRadius: 23.5).cgPath
+    @objc private func togglePasswordVisibility() {
+        passwordField.isSecureTextEntry.toggle()
+        eyeButton.setTitle(passwordField.isSecureTextEntry ? "HIỆN" : "ẨN", for: .normal)
+        let current = passwordField.text
+        passwordField.text = nil
+        passwordField.text = current
+    }
+
+    @objc private func verifyPassword() {
+        dismissKeyboard()
+        let entered = (passwordField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if entered.isEmpty {
+            authHintLabel.text = "Vui lòng nhập password!"
+            authHintLabel.textColor = UIColor(red: 1.0, green: 0.25, blue: 0.45, alpha: 1.0)
+            return
         }
-        if borderLayer.superlayer == nil {
-            panelView.layer.addSublayer(borderLayer)
+
+        if let expected = validPassword, entered != expected {
+            authHintLabel.text = "Sai password! Thử lại."
+            authHintLabel.textColor = UIColor(red: 1.0, green: 0.25, blue: 0.45, alpha: 1.0)
+            return
         }
+
+        authHintLabel.text = "Đã mở khóa thành công!"
+        authHintLabel.textColor = UIColor(red: 0.0, green: 0.96, blue: 1.0, alpha: 1.0)
+        setFeaturesLocked(false)
+        updateInitialStatus()
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        verifyPassword()
+        return true
+    }
+
+    private func setFeaturesLocked(_ locked: Bool) {
+        featuresStack.isUserInteractionEnabled = !locked
+        featuresStack.alpha = locked ? 0.42 : 1.0
     }
 
     private func updateInitialStatus() {
-        statusLabel.text = DylibManager.shared.isLoaded
-            ? "Frameworks/config.dylib: LOADED"
-            : "Frameworks/config.dylib: WAITING / CHECK"
+        if DylibManager.shared.isLoaded {
+            statusLabel.text = "Frameworks/config.dylib: LOADED"
+        } else {
+            statusLabel.text = "dylib err: \(DylibManager.shared.lastError)"
+        }
     }
 
     private func handleFeatureToggle(name: String, isOn: Bool, row: NeonFeatureRow) {
@@ -316,6 +449,6 @@ class ViewController: UIViewController {
         let stateStr = isOn ? "ON" : "OFF"
         statusLabel.text = ok
             ? "\(name): \(stateStr) • config.dylib ACTIVE"
-            : "\(name): \(stateStr) • dylib check failed"
+            : "\(name): \(stateStr) • \(DylibManager.shared.lastError)"
     }
 }
